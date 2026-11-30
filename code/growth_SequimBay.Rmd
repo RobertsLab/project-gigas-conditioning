@@ -36,6 +36,15 @@ library("readxl")
 
 # Load data 
 
+Read in files to be reformatted. 
+```{r}
+#data<-read_csv("data/outplanting/Sequim/Sequim_Sept2026_data.csv")%>%select(!image)%>%select(!initials)%>%select(!notes)%>%select(!flag)
+  
+#data<-data%>%pivot_wider(names_from="measurement", values_from="value.mm")
+
+#write_csv(data, file="data/outplanting/Sequim/Sequim_Sept2026_data_alt.csv")
+```
+
 Read in data files. 
 ```{r}
 data<-read_excel(path="data/outplanting/Sequim/size_Sequim.xlsx")%>%
@@ -149,13 +158,13 @@ data<-data%>%
 
 ```{r}
 plot4<-data%>%
-  ggplot(aes(x=bag, y=Predicted_Volume_Poly, fill = treatment)) +
-  facet_wrap(~date)+
+  ggplot(aes(x=date, y=Predicted_Volume_Poly, fill = treatment)) +
+  facet_wrap(~bag)+
   geom_boxplot(width=.5, outlier.shape= NA, position = position_dodge(width = 0.4)) +
   geom_point(pch = 21, position=position_jitterdodge(dodge.width=0.4)) +
   xlab("Bag") + 
-  scale_colour_manual(values=c("darkgray", "purple3"))+
-  scale_fill_manual(values=c("darkgray", "purple3"))+
+  scale_colour_manual(values=c("darkgray", "orange"))+
+  scale_fill_manual(values=c("darkgray", "orange"))+
   theme_classic(); plot4
 
 ggsave(plot4, filename="figures/growth/sequim/bag_sizes.png", width=8, height=5, units="in")
@@ -165,8 +174,8 @@ Plot summarized by treatment
 
 ```{r}
 plot5<-data%>%
-  ggplot(aes(x=treatment, y=Predicted_Volume_Poly, fill = treatment)) +
-  facet_wrap(~date)+
+  ggplot(aes(x=date, y=Predicted_Volume_Poly, fill = treatment)) +
+  #facet_wrap(~treatment)+
   geom_boxplot(width=.5, outlier.shape= NA, position = position_dodge(width = 0.4)) +
   geom_point(pch = 21, position=position_jitterdodge(dodge.width=0.4)) +
   xlab("Treatment") +
@@ -222,7 +231,7 @@ Treated oysters are similar to untreated siblings.
 model<-lmer(sqrt(Predicted_Volume_Poly) ~ treatment*date + (1|bag:treatment), data=data)
 
 summary(model)
-anova(model)
+anova(model, type="II")
 
 qqPlot(residuals(model))
 hist(residuals(model))
