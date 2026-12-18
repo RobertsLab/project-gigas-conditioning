@@ -314,7 +314,7 @@ levels(as.factor(goose$group))
 
 Group information is now added.  
 
-Remove temperature data from read out days (6/24, 9/9, 12/11, 08/25, )
+Remove temperature data from read out days (6/24, 9/9, 12/11, 08/25, etc.)
 
 ```{r}
 # Dates to filter out
@@ -338,8 +338,25 @@ goose_plot<-goose%>%
   geom_smooth(colour="black", se=FALSE)+
   ylab("Temperature (°C)")+
   xlab("Date")+
-  ylim(-5,40)+
-  theme_classic(); goose_plot
+  ylim(-5,35)+
+  
+  # Vertical dotted lines for assessment dates
+  geom_vline(
+    xintercept = as.POSIXct(c(
+      "2024-09-09",
+      "2024-12-11",
+      "2025-05-20", 
+      "2025-08-25", 
+      "2025-10-08", 
+      "2026-05-22", 
+      "2026-10-02"
+    )),
+    linetype = "dotted",
+    colour = "black",
+    linewidth = 0.5
+  )+
+  
+  theme_classic(base_size=14); goose_plot
 
 ggsave(goose_plot, filename="figures/environmental/goose-loggers.png", width=10, height=6)
 ```
@@ -368,6 +385,27 @@ goose_plot2<-daily_goose%>%
   theme_classic(); goose_plot2
 
 ggsave(goose_plot2, filename="figures/environmental/goose-loggers_daily-range.png", width=8, height=6)
+```
+
+```{r}
+
+goose%>%summarize(max=max(temp.C), min=min(temp.C), mean=mean(temp.C), sd=sd(temp.C))
+
+daily_goose<-goose%>%
+  mutate(Date = as.Date(DateTime)) %>%
+  group_by(Date) %>%
+  summarize(
+    max_temp = max(temp.C, na.rm = TRUE),
+    min_temp = min(temp.C, na.rm = TRUE),
+    diel_range = max_temp - min_temp,
+    .groups = "drop"
+  )
+
+daily_goose %>%
+  summarize(
+    mean_diel_range = mean(diel_range, na.rm = TRUE),
+    sd_diel_range = sd(diel_range, na.rm = TRUE)
+  )
 ```
 
 # Sequim
