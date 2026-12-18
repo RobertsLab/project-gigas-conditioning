@@ -338,6 +338,7 @@ goose_plot<-goose%>%
   geom_smooth(colour="black", se=FALSE)+
   ylab("Temperature (°C)")+
   xlab("Date")+
+  ggtitle("A. Willapa Bay")+
   ylim(-5,35)+
   
   # Vertical dotted lines for assessment dates
