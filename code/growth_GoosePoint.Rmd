@@ -37,9 +37,28 @@ library("cowplot")
 
 Read in data files. 
 ```{r}
-data<-read_csv(file="data/outplanting/GoosePoint/growth_GoosePoint.csv")%>%
-  mutate(date=as.factor(date))
+data<-read_csv(file="data/outplanting/GoosePoint/growth_GoosePoint.csv")
 ```
+
+Set number of days of deployment. 
+```{r}
+data <- data %>%
+  mutate(days = case_when(
+    date == 20240624 ~ 0,
+    date == 20240909 ~ 78,
+    date == 20241211 ~ 171,
+    date == 20250520 ~ 331,
+    date == 20250825 ~ 428,
+    date == 20251008 ~ 472,
+    date == 20260522 ~ 698,
+    date == 20261002 ~ 831,
+    TRUE ~ NA_real_
+  ))
+
+unique(data$date)
+unique(data$days)
+```
+
 
 Set data attributes. 
 ```{r}
@@ -75,34 +94,92 @@ survival$corrected_tag<-metadata$corrected_tag[match(survival$field_cattle_tag, 
 
 survival$date<-as.factor(survival$date)
 head(survival)
+
+survival <- survival %>%
+  mutate(days = case_when(
+    date == 20240624 ~ 0,
+    date == 20240909 ~ 78,
+    date == 20241211 ~ 171,
+    date == 20250520 ~ 331,
+    date == 20250825 ~ 428,
+    date == 20251008 ~ 472,
+    date == 20260522 ~ 698,
+    date == 20261002 ~ 831,
+    TRUE ~ NA_real_
+  ))
+
+unique(survival$date)
+unique(survival$days)
 ```
 
-# Survival 
+# Mortality  
 
 Plot number of dead oysters in each bag. 
 ```{r}
 plot<-survival%>%
   
-  ggplot(aes(x=date, y=dead, colour=treatment, fill=treatment))+
+  ggplot(aes(x=days, y=dead, colour=treatment, fill=treatment))+
   facet_wrap(~experiment)+
   geom_point()+
   geom_line(aes(group=corrected_tag))+
   theme_classic(); plot
 ```
 
-Calculate cumulative dead. 
+Calculate cumulative mortality
 ```{r}
-plot2<-survival%>%
-  select(field_cattle_tag, tag_20250825, corrected_tag, date, treatment, group, experiment, dead)%>%
-  pivot_wider(names_from="date", values_from="dead")%>%
-  #group_by(field_cattle_tag, tag_20250825, treatment, group, experiment)%>%
-  dplyr::mutate(total_dead=rowSums(across(7:12)))%>%
-  
-  ggplot(aes(x=treatment, y=total_dead, colour=treatment, fill=treatment))+
-  facet_wrap(~experiment)+
-  geom_boxplot(fill=NA)+
-  geom_point(position=position_jitterdodge(0.1))+
-  theme_classic(); plot2
+survival <- survival %>%
+  arrange(corrected_tag, days) %>%
+  group_by(corrected_tag, treatment, group, experiment) %>%
+  mutate(
+    cumulative_dead = cumsum(dead),
+    cumulative_mortality = (cumulative_dead / 100) * 100
+  ) %>%
+  ungroup()
+```
+
+Plot cumulative mortality
+```{r}
+# Define your days and matching dates
+day_labels <- c("0", "78", "171", "331", "428", "472", "698", "831")
+date_labels <- c("6/24", "9/24", "12/24", "5/25", 
+                 "8/25", "10/25", "5/26", "10/26")
+
+# Combined label: days on top, date below
+dual_labels <- paste0(day_labels, "\n", date_labels)
+
+experiment_labels <- c(
+  "weekly fresh water" = "Salinity Priming",
+  "weekly temperature" = "Thermal Priming"
+)
+
+star_label <- data.frame(
+  experiment = "weekly fresh water",  # replace with exact value from unique(survival$experiment)
+  days       = as.factor(78),          # x position — adjust to where you want the star
+  cumulative_mortality = 95,          # y position
+  label      = "P < 0.001"
+)
+
+plot2 <- survival %>%
+  ggplot(aes(x = as.factor(days), y = cumulative_mortality, 
+             colour = treatment, fill = treatment, group = interaction(treatment, days))) +
+  facet_wrap(~ experiment, labeller = labeller(experiment = experiment_labels), nrow=2)+
+  ylab("Cumulative Mortality (%)") +
+  ylim(0, 100) +
+  scale_color_manual(values = c("darkgrey", "orange"), name="Treatment", labels=c("Control", "Treated")) +
+  scale_fill_manual(values = c("darkgrey", "orange"), name="Treatment", labels=c("Control", "Treated")) +
+  scale_x_discrete(labels = setNames(dual_labels, day_labels)) +
+  geom_smooth(aes(group = treatment), stat = "smooth", se = TRUE) +
+  geom_point(position = position_dodge(0.9)) +
+  theme_classic() +
+  geom_text(data = star_label, aes(x = days, y = cumulative_mortality, label = label),
+            inherit.aes = FALSE, color = "black", size = 4) +  
+  ggtitle("Willapa Bay \nA. Field Mortality")+
+  xlab("Days (Date)") +
+  theme(panel.border = element_rect(fill = NA),
+        axis.text.x = element_text(size = 9, lineheight = 1.2), 
+        legend.position="left");plot2
+
+ggsave(plot2, filename="figures/survival/goose_point/cumulative_mortality.png", width=5, height=6)
 ```
 
 Export survival data. 
@@ -120,48 +197,47 @@ survival%>%
   write_csv("output/goosepoint_survival.csv")
 ```
 
-Group all experiments together to look at treated vs control for all. 
-
+Run anova. 
 ```{r}
-plot3<-survival%>%
-  select(field_cattle_tag, tag_20250825, corrected_tag, date, treatment, group, experiment, dead)%>%
-  pivot_wider(names_from="date", values_from="dead")%>%
-  #group_by(field_cattle_tag, tag_20250825, treatment, group, experiment)%>%
-  dplyr::mutate(total_dead=rowSums(across(7:12)))%>%
-  
-  ggplot(aes(x=treatment, y=total_dead, colour=treatment, fill=treatment))+
-  geom_boxplot(fill=NA)+
-  geom_point(position=position_jitterdodge(0.1))+
-  theme_classic(); plot3
-```
-
-Run non parametric test. 
-```{r}
-test_data1<-survival%>%
-  filter(experiment=="weekly temperature")%>%
-  select(field_cattle_tag, tag_20250825, corrected_tag, date, treatment, group, experiment, dead)%>%
-  pivot_wider(names_from="date", values_from="dead")%>%
-  dplyr::mutate(total_dead=rowSums(across(7:12)))
-
-kruskal.test(total_dead ~ treatment, data=test_data1) #no effect 
-
-test_data2<-survival%>%
+model<-survival%>%
   filter(experiment=="weekly fresh water")%>%
-  select(field_cattle_tag, tag_20250825, corrected_tag, date, treatment, group, experiment, dead)%>%
-  pivot_wider(names_from="date", values_from="dead")%>%
-  dplyr::mutate(total_dead=rowSums(across(7:12)))
+  
+  lm(cumulative_mortality ~ treatment*days, data=.)
 
-kruskal.test(total_dead ~ treatment, data=test_data2) #no effect 
+summary(model)
+Anova(model, type=2)
+qqPlot(residuals(model))
 
-test_data3<-survival%>%
-  select(field_cattle_tag, tag_20250825, corrected_tag, date, treatment, group, experiment, dead)%>%
-  pivot_wider(names_from="date", values_from="dead")%>%
-  dplyr::mutate(total_dead=rowSums(across(7:12)))
+model<-survival%>%
+  filter(experiment=="weekly temperature")%>%
+  
+  lm(cumulative_mortality ~ treatment*days, data=.)
 
-kruskal.test(total_dead ~ treatment, data=test_data3) #no effect 
+summary(model)
+Anova(model, type=2)
+qqPlot(residuals(model))
 ```
 
-# Plot data 
+Salinity: 
+
+Response: cumulative_mortality
+               Sum Sq Df  F value   Pr(>F)    
+treatment        47.7  1   1.2237   0.2748    
+days           5093.8  1 130.7886 1.26e-14 ***
+treatment:days   22.7  1   0.5824   0.4495    
+Residuals      1674.7 43   
+
+Temperature: 
+
+               Df Sum Sq Mean Sq F value   Pr(>F)    
+treatment       1     18      18   0.468    0.497    
+days            1   5094    5094 130.789 1.26e-14 ***
+treatment:days  1     23      23   0.582    0.450    
+Residuals      43   1675      39   
+
+Mortality increased over time and was higher in treated oysters that received salinity priming. 
+
+# Plot growth data 
 
 Plot a histogram of each data column to identify any outliers. 
 ```{r}
@@ -225,10 +301,10 @@ plot(data$volume ~ data$width.mm)
 ```
 Relationships may be non linear. 
 
-Obtain training data with known length width and depth from 20240909, 20251008, and 20260522 datasets. 
+Obtain training data with known length width and depth from 20240909, 20251008, and 20260522 and 20261002 datasets. 
 ```{r}
 training_data<-data%>%
-  filter(date %in% c("20240909", "20251008", "20260522"))%>%
+  filter(date %in% c("20240909", "20251008", "20260522", "20261002"))%>%
   filter(!is.na(volume))
 
 hist(training_data$volume)
@@ -246,8 +322,8 @@ gam_model <- gam(volume ~ s(length.mm, bs = "cs") + s(width.mm, bs = "cs"), data
 summary(poly_model)
 summary(gam_model)
 ```
-Poly model adjusted R sq = 0.961
-GAM model adjusted R sq = 0.96 
+Poly model adjusted R sq = 0.965
+GAM model adjusted R sq = 0.966 
 
 Both models have similar fits. Plot the models. 
 ```{r}
@@ -303,7 +379,7 @@ I am going to select the polynomial model, because the GAM is more affected by h
 View the relationship between known volume and predicted volume using Polynomial regression. 
 ```{r}
 # Plot polynomial fit for Length vs. Volume
-ggplot(data%>%filter(date %in% c("20240909","20251008", "20260522")), aes(x = volume, y = Predicted_Volume_Poly)) +
+ggplot(data%>%filter(date %in% c("20240909","20251008", "20260522", "20261002")), aes(x = volume, y = Predicted_Volume_Poly)) +
   geom_point() +
   stat_smooth(method = "loess", color = "blue", se = TRUE) +
   ggtitle("Polynomial Regression (2nd Degree) Fit for Known vs Predicted Volume")
@@ -373,7 +449,7 @@ poly_model <- lm(volume ~ poly(length.mm, 2) + poly(width.mm, 2) + length.mm:wid
 # Compare model summaries
 summary(poly_model)
 ```
-R sq still 0.961 without removing outliers. 
+R sq still 0.965 without removing outliers. 
 
 ```{r}
 plot(poly_model)
@@ -403,7 +479,7 @@ ggplot(training_data, aes(x = width.mm, y = volume)) +
 View the relationship between known volume and predicted volume using Polynomial regression. 
 ```{r}
 # Plot polynomial fit for Length vs. Volume
-ggplot(data%>%filter(date %in% c("20240909", "20250825", "20251008", "20260522")), aes(x = volume, y = Predicted_Volume_Poly)) +
+ggplot(data%>%filter(date %in% c("20240909", "20250825", "20251008", "20260522", "20261002")), aes(x = volume, y = Predicted_Volume_Poly)) +
   geom_point() +
   stat_smooth(method = "loess", color = "blue", se = TRUE) +
   ggtitle("Polynomial Regression (2nd Degree) Fit for Known vs Predicted Volume")
@@ -425,7 +501,8 @@ Proceed with the calculated volume data.
 
 ```{r}
 data<-data%>%
-  mutate(corrected_tag=as.factor(corrected_tag))
+  mutate(corrected_tag=as.factor(corrected_tag))%>%
+  filter(!is.na(corrected_tag))
 ```
 
 
@@ -488,10 +565,10 @@ plot7<-data%>%
 
 Sizes vary between treatments at the start of the outplant. We will examine growth using models to calculate slopes of change in volume over time.  
 
-## Run linear mixed models models 
+Run linear mixed models models 
 
 ```{r}
-model<-lmer(sqrt(Predicted_Volume_Poly) ~ treatment * date * experiment + (1|corrected_tag:treatment), data=data)
+model<-lmer(sqrt(Predicted_Volume_Poly) ~ treatment * days * experiment + (1|corrected_tag), data=data)
 
 summary(model)
 anova(model)
@@ -500,27 +577,45 @@ qqPlot(residuals(model))
 hist(residuals(model))
 ```
 
-Different sizes by treatment and treatment by date. 
+## Models: Salinity priming 
+
+Transform data.  
+
+```{r}
+model<-lmer((Predicted_Volume_Poly)^(1/4) ~ treatment * days + (1|corrected_tag), data=data%>%filter(experiment=="weekly fresh water"))
+
+summary(model)
+anova(model)
+
+qqPlot(residuals(model))
+hist(residuals(model))
+```
 
 There are several outliers. Conduct outlier removal and analyze again.  
 
+Separate data frames. 
+```{r}
+data_sal<-data%>%filter(experiment=="weekly fresh water")
+data_temp<-data%>%filter(experiment=="weekly temperature")
+```
+
 ```{r}
 # Extract raw residuals
-data$raw_resid <- residuals(model)
+data_sal$raw_resid <- residuals(model)
 
 # Standardize residuals
-data$std_resid <- data$raw_resid / sd(data$raw_resid)
+data_sal$std_resid <- data_sal$raw_resid / sd(data_sal$raw_resid)
 
 # Flag potential outliers
-outlier_threshold <- 3
-data$outlier_flag <- abs(data$std_resid) > outlier_threshold
+outlier_threshold <- 4
+data_sal$outlier_flag <- abs(data_sal$std_resid) > outlier_threshold
 
 # Filter rows flagged as outliers
-outliers <- data %>% filter(outlier_flag == TRUE)
+outliers <- data_sal %>% filter(outlier_flag == TRUE)
 print(outliers)
 
 # Plot standardized residuals
-ggplot(data, aes(x = seq_along(std_resid), y = std_resid)) +
+ggplot(data_sal, aes(x = seq_along(std_resid), y = std_resid)) +
   geom_point(aes(color = outlier_flag), size = 2) +
   geom_hline(yintercept = c(-outlier_threshold, outlier_threshold), linetype = "dashed", color = "red") +
   labs(title = "Standardized Residuals with Outliers", x = "Index", y = "Standardized Residual") +
@@ -529,14 +624,39 @@ ggplot(data, aes(x = seq_along(std_resid), y = std_resid)) +
 
 Remove identified outliers. 
 ```{r}
-data<-data%>%
+data_sal<-data_sal%>%
   filter(!outlier_flag==TRUE)
 ```
 
-Analyze again. 
+Analyze again and transform data.  
 
 ```{r}
-model<-lmer(sqrt(Predicted_Volume_Poly) ~ treatment * date *experiment + (1|corrected_tag:experiment), data=data)
+model<-lmer((Predicted_Volume_Poly)^(1/4) ~ treatment * days + (1|corrected_tag), data=data_sal)
+
+summary(model)
+anova(model, type=2)
+
+qqPlot(residuals(model))
+hist(residuals(model))
+```
+
+No effect. 
+
+Type II Analysis of Variance Table with Satterthwaite's method
+               Sum Sq Mean Sq NumDF  DenDF    F value  Pr(>F)    
+treatment          10      10     1    9.9     3.3589 0.09718 .  
+days            93011   93011     1 5567.8 31200.4816 < 2e-16 ***
+treatment:days      0       0     1 5568.6     0.0756 0.78332    
+
+
+
+
+## Models: Temperature priming 
+
+Transform data.  
+
+```{r}
+model<-lmer((Predicted_Volume_Poly)^(1/4) ~ treatment * days + (1|corrected_tag), data=data%>%filter(experiment=="weekly temperature"))
 
 summary(model)
 anova(model)
@@ -545,119 +665,111 @@ qqPlot(residuals(model))
 hist(residuals(model))
 ```
 
-Residuals are a little better, need to come back and re assess. 
+There are several outliers. Conduct outlier removal and analyze again.  
 
-# Plot sizes for each effort 
-
-## Temperature experiment 
-
-Plot size over time for each bag. 
 ```{r}
-head(data)
+# Extract raw residuals
+data_temp$raw_resid <- residuals(model)
 
-plot8<-data%>%
-  filter(experiment %in% c("weekly temperature"))%>%
-  
-  ggplot(aes(x=date, y=Predicted_Volume_Poly, fill = corrected_tag, group=corrected_tag)) +
-  facet_wrap(~treatment)+
-  stat_smooth(color="darkgray", fill="darkgray")+
-  geom_point(pch = 21, position=position_jitterdodge(dodge.width=0.4)) +
-  xlab("Date") + 
-  theme_classic(); plot8
+# Standardize residuals
+data_temp$std_resid <- data_temp$raw_resid / sd(data_temp$raw_resid)
+
+# Flag potential outliers
+outlier_threshold <- 4
+data_temp$outlier_flag <- abs(data_temp$std_resid) > outlier_threshold
+
+# Filter rows flagged as outliers
+outliers <- data_temp %>% filter(outlier_flag == TRUE)
+print(outliers)
+
+# Plot standardized residuals
+ggplot(data_temp, aes(x = seq_along(std_resid), y = std_resid)) +
+  geom_point(aes(color = outlier_flag), size = 2) +
+  geom_hline(yintercept = c(-outlier_threshold, outlier_threshold), linetype = "dashed", color = "red") +
+  labs(title = "Standardized Residuals with Outliers", x = "Index", y = "Standardized Residual") +
+  theme_minimal()
 ```
 
-Plot summarized by treatment 
+Remove identified outliers. 
 ```{r}
-plot9<-data%>%
-  filter(experiment %in% c("weekly temperature"))%>%
-  
-  ggplot(aes(x=date, y=Predicted_Volume_Poly, fill = treatment, group=interaction(date, treatment))) +
-  scale_colour_manual(values=c("darkgray", "orange2"))+
-  scale_fill_manual(values=c("darkgray", "orange2"))+
-  geom_point(pch = 21, position=position_jitterdodge(dodge.width=0.9), alpha=0.5) +
-  geom_boxplot(aes(group=interaction(date, treatment)), fill=NA, outliers = FALSE)+
-  xlab("Date") + 
-  theme_classic(); plot9
+data_temp<-data_temp%>%
+  filter(!outlier_flag==TRUE)
 ```
 
-Run a model. 
+Analyze again and transform data.  
 
 ```{r}
-model<-data%>%
-  filter(experiment %in% c("weekly temperature"))%>%
-  
-  lmer(sqrt(Predicted_Volume_Poly) ~ treatment * date + (1|corrected_tag:treatment), data=.)
+model<-lmer((Predicted_Volume_Poly)^(1/4) ~ treatment * days + (1|corrected_tag), data=data_temp)
 
 summary(model)
-anova(model)
+anova(model, type=2)
 
 qqPlot(residuals(model))
-
-emm<-emmeans(model, ~treatment|date)
-pairs(emm)
-
-emm<-emmeans(model, ~treatment)
-pairs(emm)
+hist(residuals(model))
 ```
 
-Control bigger in august, no other differences. 
+Effect of treatment on growth rates. 
 
-## Fresh water experiment 
+Type II Analysis of Variance Table with Satterthwaite's method
+               Sum Sq Mean Sq NumDF  DenDF    F value    Pr(>F)    
+treatment           3       3     1    5.2     1.1606 0.3289486    
+days            68622   68622     1 4109.4 24012.5747 < 2.2e-16 ***
+treatment:days     38      38     1 4109.6    13.3931 0.0002557 ***
 
-Plot size over time for each bag. 
-```{r}
-plot10<-data%>%
-  filter(experiment %in% c("weekly fresh water"))%>%
-  
-  ggplot(aes(x=date, y=Predicted_Volume_Poly, fill = corrected_tag, group=corrected_tag)) +
-  facet_wrap(~treatment)+
-  stat_smooth(color="darkgray", fill="darkgray")+
-  geom_point(pch = 21, position=position_jitterdodge(dodge.width=0.4)) +
-  xlab("Date") + 
-  theme_classic(); plot10
-```
+# Plot growth rates over time 
 
-Plot summarized by treatment 
-```{r}
-plot11<-data%>%
-  filter(experiment %in% c("weekly fresh water"))%>%
-  
-  ggplot(aes(x=date, y=Predicted_Volume_Poly, fill = treatment, group=interaction(date, treatment))) +
-  scale_colour_manual(values=c("darkgray", "cyan3"))+
-  scale_fill_manual(values=c("darkgray", "cyan3"))+
-  geom_point(pch = 21, position=position_jitterdodge(dodge.width=0.9), alpha=0.5) +
-  geom_boxplot(aes(group=interaction(date, treatment)), fill=NA, outliers = FALSE)+
-  xlab("Date") + 
-  theme_classic(); plot11
-```
-
-Run a model. 
+Join data back together after outlier removal from models. 
 
 ```{r}
-model<-data%>%
-  filter(experiment %in% c("weekly fresh water"))%>%
-  
-  lmer(sqrt(Predicted_Volume_Poly) ~ treatment * date + (1|corrected_tag:treatment), data=.)
-
-summary(model)
-anova(model)
-
-qqPlot(residuals(model))
-
-emm<-emmeans(model, ~treatment|date)
-pairs(emm)
-
-emm<-emmeans(model, ~treatment)
-pairs(emm)
+filtered_data<-rbind(data_sal, data_temp)
 ```
 
-Control smaller in August than treated, treated smaller than control in October.  
+```{r}
+star_label <- data.frame(
+  experiment = "weekly temperature",  # replace with exact value from unique(survival$experiment)
+  days       = as.factor(78),          # x position — adjust to where you want the star
+  Predicted_Volume_Poly = 6e+05,          # y position
+  label      = "P < 0.001"
+)
 
-# Analyze growth rates over time 
+
+plot_temp <- filtered_data %>%
+  ggplot(aes(x = as.factor(days), y = Predicted_Volume_Poly, 
+             colour = treatment, fill = treatment, group=treatment)) +
+  facet_wrap(~ experiment, labeller = labeller(experiment = experiment_labels), nrow=2)+
+  ylab("Volume (mm3)") +
+  scale_color_manual(values = c("darkgrey", "orange"), name="Treatment", labels=c("Control", "Treated")) +
+  scale_fill_manual(values = c("darkgrey", "orange"), name="Treatment", labels=c("Control", "Treated")) +
+    geom_point(position = position_dodge(0.2), alpha=0.2) +
+  scale_x_discrete(labels = setNames(dual_labels, day_labels)) +
+  geom_smooth(aes(x = as.numeric(as.factor(days)), group = treatment),
+              stat = "smooth", method="loess", se = TRUE) +
+  geom_text(data = star_label, aes(x = days, y = Predicted_Volume_Poly, label = label),
+            inherit.aes = FALSE, color = "black", size = 4) +  
+  theme_classic() +
+  ggtitle("B. Field Growth")+
+  xlab("Days (Date)") +
+  theme(panel.border = element_rect(fill = NA),
+        axis.text.x = element_text(size = 9, lineheight = 1.2), 
+        legend.position="none");plot_temp
+
+ggsave(plot_temp, filename="figures/growth/goose_point/all_growth.png", width=4, height=6)
+```
+
+Calculate percent difference 
+```{r}
+filtered_data%>%
+  group_by(experiment, treatment, days)%>%
+  summarise(mean=mean(Predicted_Volume_Poly, na.rm=TRUE))%>%
+  pivot_wider(names_from=treatment, values_from = mean)%>%
+  mutate(perc_diff = ((treated - control) / control) * 100)
+```
+
+## Salinity priming model estimate
 
 ```{r}
 # Fit a mixed-effects model to estimate growth rate
-growth_model <- lmer(Predicted_Volume_Poly ~ date * treatment * experiment + (1|treatment:corrected_tag), data = data)
+growth_model<-lmer((Predicted_Volume_Poly)^(1/4) ~ treatment * days + (1|corrected_tag), data=data_sal)
 
 # Summarize the model
 summary(growth_model)
@@ -665,89 +777,71 @@ anova(growth_model)
 
 # Extract fixed effects (overall growth rate) and random effects (bag-specific deviations)
 fixed_effects <- fixef(growth_model)
-random_effects <- ranef(growth_model)$`treatment:corrected_tag`
+random_effects <- ranef(growth_model)$`corrected_tag`
 
-# Plot growth trajectories
-ggplot(data, aes(x = date, y = Predicted_Volume_Poly, color = factor(treatment), group=treatment)) +
-  facet_wrap(~experiment)+
-  geom_point() +
-  geom_smooth(method = "lm", se = FALSE) +
-  theme_minimal() +
-  labs(title = "Oyster Growth Over Time",
-       x = "Date",
-       y = "Volume",
-       color = "Treatment")
+#no back-transformation, then cube root manually
+ggpred <- ggpredict(growth_model, terms = c("days", "treatment"),
+                    back_transform = FALSE)
 
-#plot model trajectories 
-ggpred <- ggpredict(growth_model, terms = c("date", "treatment", "experiment"))
+# Square the predictions to get back to mm
+ggpred$predicted <- ggpred$predicted^4
+ggpred$conf.low  <- ggpred$conf.low^4
+ggpred$conf.high <- ggpred$conf.high^4
 
-fw  <- ggpred[ggpred$facet == "weekly fresh water", , drop = FALSE]
-temp <- ggpred[ggpred$facet == "weekly temperature", , drop = FALSE]
-
-#temperature
-plot1<-ggplot(temp, aes(x = x, y = predicted, color = group, fill=group)) +
+#salinity
+plot1<-ggplot(ggpred, aes(x = x, y = predicted, color = group, fill=group)) +
   geom_line(aes(group=group)) +
   geom_ribbon(aes(ymin = conf.low, ymax = conf.high, group=group), alpha = 0.2) +
   theme_classic() +
   scale_color_manual(values=c("darkgray", "orange"))+
   scale_fill_manual(values=c("darkgray", "orange"))+
-  labs(title = "",
-       x = "Date",
-       y = expression(paste("Growth (mm" ^3, ")")),
+  labs(title = "Salinity Priming",
+       x = "Days",
+       y = expression(paste("Volume (mm" ^3, ")")),
        color = "Treatment", 
        fill = "Treatment");plot1
+
+ggsave(filename="figures/growth/goose_point/growth_salinity.png", plot1, width=6, height=6)
 ```
 
-Run model for just temperature. 
+## Temperature priming model estimate
+
 ```{r}
 # Fit a mixed-effects model to estimate growth rate
-data2<-data%>%
-  filter(experiment=="weekly temperature")
-
-growth_model2 <- lmer(Predicted_Volume_Poly ~ date * treatment + (1|treatment:corrected_tag), data = data2)
+growth_model<-lmer((Predicted_Volume_Poly)^(1/4) ~ treatment * days + (1|corrected_tag), data=data_temp)
 
 # Summarize the model
-summary(growth_model2)
-anova(growth_model2)
-```
+summary(growth_model)
+anova(growth_model)
 
+# Extract fixed effects (overall growth rate) and random effects (bag-specific deviations)
+fixed_effects <- fixef(growth_model)
+random_effects <- ranef(growth_model)$`corrected_tag`
 
-```{r}
-ggsave(filename="figures/growth/goose_point/growth_temp.png", plot1, width=6, height=6)
-```
+#no back-transformation, then cube root manually
+ggpred <- ggpredict(growth_model, terms = c("days", "treatment"),
+                    back_transform = FALSE)
 
-```{r}
-#temperature
-plot1<-ggplot(fw, aes(x = x, y = predicted, color = group, fill=group)) +
+# Square the predictions to get back to mm
+ggpred$predicted <- ggpred$predicted^4
+ggpred$conf.low  <- ggpred$conf.low^4
+ggpred$conf.high <- ggpred$conf.high^4
+
+#salinity
+plot1<-ggplot(ggpred, aes(x = x, y = predicted, color = group, fill=group)) +
   geom_line(aes(group=group)) +
   geom_ribbon(aes(ymin = conf.low, ymax = conf.high, group=group), alpha = 0.2) +
   theme_classic() +
-  scale_color_manual(values=c("darkgray", "purple"))+
-  scale_fill_manual(values=c("darkgray", "purple"))+
-  labs(title = "",
-       x = "Date",
-       y = expression(paste("Growth (mm" ^3, ")")),
+  scale_color_manual(values=c("darkgray", "orange"))+
+  scale_fill_manual(values=c("darkgray", "orange"))+
+  labs(title = "Thermal Priming",
+       x = "Days",
+       y = expression(paste("Volume (mm" ^3, ")")),
        color = "Treatment", 
        fill = "Treatment");plot1
+
+ggsave(filename="figures/growth/goose_point/growth_temperature.png", plot1, width=6, height=6)
 ```
-
-Run model for just fresh water 
-```{r}
-# Fit a mixed-effects model to estimate growth rate
-data3<-data%>%
-  filter(experiment=="weekly fresh water")
-
-growth_model3 <- lmer(Predicted_Volume_Poly ~ date * treatment + (1|treatment:corrected_tag), data = data3)
-
-# Summarize the model
-summary(growth_model3)
-anova(growth_model3)
-```
-
-```{r}
-ggsave(filename="figures/growth/goose_point/growth_fw.png", plot1, width=6, height=6)
-```
-
 
 # Output growth data 
 

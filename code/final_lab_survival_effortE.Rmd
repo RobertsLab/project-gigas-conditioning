@@ -92,6 +92,13 @@ plot<-temps%>%
 ggsave(filename="figures/final-lab-survival/effortE/temperature_rounds.png", width=6, height=5)
 ```
 
+```{r}
+temps%>%
+  filter(time>3)%>%
+  summarise(mean=mean(temp.C), sd=sd(temp.C))
+```
+
+
 # Generate survival curves
 
 ```{r}
@@ -181,72 +188,175 @@ plot1<-ggsurvfit::survfit2(Surv(time, status) ~ group, data = data) %>%
 
 # Run binomial logistic models 
 
+## Salinity
+
 Run a binomial logistic model to account for variation between rounds. Include round and oyster size (length in mm) as random effects. 
 
 0 = alive
 1 = mortality 
 
 ```{r}
-surv_model<-glmer(status ~ time * group + (1|length.mm) + (1|round), family = binomial(link = "logit"), data=data)
+data <- data %>%
+  mutate(experiment = case_when(
+    treatment == "FW Control" ~ "weekly fresh water",
+    treatment == "FW Treated" ~ "weekly fresh water",
+    treatment == "Temp Control" ~ "weekly temperature",
+    treatment == "Temp Treated" ~ "weekly temperature",
+    TRUE ~ NA_character_
+  ))
 
-summary(surv_model)
-Anova(surv_model)
-
-emm<-emmeans(surv_model, ~group)
-pairs(emm)
-
+data <- data %>%
+  mutate(treatment = case_when(
+    treatment == "FW Control" ~ "Control",
+    treatment == "FW Treated" ~ "Treated",
+    treatment == "Temp Control" ~ "Control",
+    treatment == "Temp Treated" ~ "Treated",
+    TRUE ~ NA_character_
+  ))
 ```
 
-Evaluate random effects of round and length (mm). 
+
+```{r}
+surv_model_sal<-glmer(status ~ time * treatment + scale(length.mm) + (1|round), family = binomial(link = "logit"), data=data%>%filter(experiment=="weekly fresh water"))
+
+summary(surv_model_sal)
+Anova(surv_model_sal, type=2)
+
+# Treatment effect averaged over time
+emm <- emmeans(surv_model_sal, ~ treatment, type = "response")
+pairs(emm)
+
+# Or if the time × treatment interaction is significant,
+# compare treatments at specific time points
+emm_time <- emmeans(surv_model_sal, ~ treatment | time,
+                    at = list(time = c(0, 24, 48, 72)),  # adjust to your time points
+                    type = "response")
+pairs(emm_time)
+```
+
+Evaluate random effects of round. 
 ```{r}
 # Plot the random effects
-ranef(surv_model)
+ranef(surv_model_sal)
 
 library(sjPlot)
 
-plot_model(surv_model, type = "re")
+plot_model(surv_model_sal, type = "re")
 
 library(performance)
-r2(surv_model)
+r2(surv_model_sal)
 ```
 
-Generate predictive mortality plot. 
+```{r}
+data_sal<-data%>%filter(experiment=="weekly fresh water")
+```
+
+## Temperature Priming
 
 ```{r}
+surv_model_temp<-glmer(status ~ time * treatment + scale(length.mm) + (1|round), family = binomial(link = "logit"), data=data%>%filter(experiment=="weekly temperature"))
+
+summary(surv_model_temp)
+Anova(surv_model_temp, type=2)
+
+# Treatment effect averaged over time
+emm <- emmeans(surv_model_temp, ~ treatment, type = "response")
+pairs(emm)
+
+# Or if the time × treatment interaction is significant,
+# compare treatments at specific time points
+emm_time <- emmeans(surv_model_temp, ~ treatment | time,
+                    at = list(time = c(0, 24, 48, 72)),  # adjust to your time points
+                    type = "response")
+pairs(emm_time)
+```
+
+Evaluate random effects of round. 
+```{r}
+# Plot the random effects
+ranef(surv_model_temp)
+
+plot_model(surv_model_temp, type = "re")
+
+r2(surv_model_temp)
+```
+
+```{r}
+data_temp<-data%>%filter(experiment=="weekly temperature")
+```
+
+## Plot
+
+Predict mortality
+```{r}
 # Generate predicted probabilities
-data$predicted_mortality <- predict(surv_model, type = "response")
+data_sal$predicted_mortality <- predict(surv_model_sal, type = "response")
+data_temp$predicted_mortality <- predict(surv_model_temp, type = "response")
+```
+
+Generate predictive mortality plot. JOIN DATA BACK TOGETHER ADD P VALUES
+
+```{r}
+data_modeled<-rbind(data_sal, data_temp)
+```
+
+```{r}
+
+experiment_labels <- c(
+  "weekly fresh water" = "Salinity Priming",
+  "weekly temperature" = "Thermal Priming"
+)
+
+star_label <- data.frame(
+  experiment = "weekly fresh water",  # replace with exact value from unique(survival$experiment)
+  days       = 6,          # x position — adjust to where you want the star
+  predicted_mortality = 0.9,          # y position
+  label      = "P = 0.032"
+)
+
 
 # Plot
-plot2<-ggplot(data, aes(x = time, y = predicted_mortality, color = group, fill = group, group=group)) +
+plot2<-ggplot(data_modeled, aes(x = time, y = predicted_mortality, color = treatment, fill = treatment, group=treatment)) +
+  facet_wrap(~ experiment, labeller = labeller(experiment = experiment_labels), nrow=2)+
   geom_point(aes(y = status), alpha = 0.6, position = position_jitter(height = 0.03)) +
-  geom_smooth(method = "glm", method.args = list(family = "binomial"), se = FALSE) +
+  geom_smooth(method = "glm", method.args = list(family = "binomial"), se = TRUE) +
+  scale_color_manual(values = c("darkgrey", "orange"), name="Treatment", labels=c("Control", "Treated")) +
+  scale_fill_manual(values = c("darkgrey", "orange"), name="Treatment", labels=c("Control", "Treated")) +
   #scale_color_manual(values=c("cyan3", "coral"))+
+  geom_hline(yintercept=0.5, linetype="dashed")+
+    geom_text(data = star_label, aes(x = days, y = predicted_mortality, label = label),
+            inherit.aes = FALSE, color = "black", size = 4) +  
   labs(
-    title = "",
+    title = "C. Acute Thermal Stress",
     y = "Probability of Mortality",
+    x = "Hours"
   ) +
-  theme_classic();plot2
+  theme_classic()+
+  theme(panel.border = element_rect(fill = NA),
+        axis.text.x = element_text(size = 9, lineheight = 1.2), 
+        legend.position="none");plot2
 
-ggsave(plot2, filename="figures/final-lab-survival/effortE/survival_group.png", width=8, height=6)
+ggsave(plot2, filename="figures/final-lab-survival/effortE/survival_all_groups.png", width=4, height=6)
 ```
 
 # LT50 Analysis
 
 Calculate the time of 50% mortality (LT50) for each treatment from the binomial model. LT50 is solved by finding where the model's predicted probability of mortality = 0.5, using population-level predictions (random effects for round excluded via `re.form = NA`).
 
+## Salinity 
+
 ```{r lt50-table}
-# Function to find LT50 for a given family and treatment using uniroot
-# re.form = NA excludes round-level random effects (population-level estimate)
-get_lt50 <- function(model, group_val, time_range = c(0, 300)) {
+get_lt50 <- function(model, treatment_val, time_range = c(0, 72)) {
   pred_fn <- function(t) {
     newdata <- data.frame(
       time      = t,
-      group = group_val
+      treatment = treatment_val,        # match your model's column name
+      length.mm = mean(data_sal$length.mm, na.rm = TRUE),  # hold length at mean
+      round     = NA
     )
     predict(model, newdata = newdata, type = "response", re.form = NA) - 0.5
   }
 
-  # Verify the predicted curve actually crosses 0.5 within the search range
   lo <- tryCatch(pred_fn(time_range[1]), error = function(e) NA_real_)
   hi <- tryCatch(pred_fn(time_range[2]), error = function(e) NA_real_)
   if (anyNA(c(lo, hi)) || sign(lo) == sign(hi)) return(NA_real_)
@@ -260,35 +370,28 @@ get_lt50 <- function(model, group_val, time_range = c(0, 300)) {
 
 ```{r}
 # Compute LT50 for every family × treatment combination
-lt50_results <- data %>%
-  distinct(group) %>%
+lt50_results <- data_sal %>%
+  distinct(treatment) %>%
   rowwise() %>%
   mutate(
-    LT50_hrs = get_lt50(surv_model, as.character(group))
+    LT50_hrs = get_lt50(surv_model_sal, as.character(treatment))
   ) %>%
   ungroup()
-
-# Identify the non-control treatment label automatically
-treated_label <- setdiff(unique(data$group), "Effort E FW Control")
-
-# Pivot wide so control and treated LT50 sit side by side per family
-lt50_table <- lt50_results %>%
-  pivot_wider(names_from = group, values_from = LT50_hrs) %>%
-  rename(
-    LT50_FWcontrol  = `Effort E FW Control`,
-    LT50_FWtreated  = `Effort E FW Treated`,
-    LT50_Tempcontrol  = `Effort E Temp Control`,
-    LT50_Temptreated  = `Effort E Temp Treated`
-  ) %>%
-  mutate(
-    LT50_FWcontrol  = round(LT50_FWcontrol,  1),
-    LT50_FWtreated  = round(LT50_FWtreated,  1),
-    LT50_Tempcontrol  = round(LT50_Tempcontrol,  1),
-    LT50_Temptreated  = round(LT50_Temptreated,  1)
-  ) 
-
-knitr::kable(
-  lt50_table
-)
 ```  
 
+Additional 4.4 h lt50 
+
+## Temperature
+
+```{r}
+# Compute LT50 for every family × treatment combination
+lt50_results <- data_temp %>%
+  distinct(treatment) %>%
+  rowwise() %>%
+  mutate(
+    LT50_hrs = get_lt50(surv_model_temp, as.character(treatment))
+  ) %>%
+  ungroup()
+```  
+
+No difference 
